@@ -70,6 +70,8 @@ Inside Claude Code, `/model` lists every routable model below the built-in Claud
 because the launcher hands Claude Code the lineup through its `--settings` flag; typing
 `/model workstation/qwen3-coder:30b` works too.
 
+![llmswitch model picker](docs/picker.png)
+
 The launcher picker filters as you type: every word must occur in the provider, model id,
 display name, or description, and initials match too (`g4c` finds `gemini-4-carbon`). The
 arrows (or Ctrl-P / Ctrl-N, PgUp / PgDn) move, Enter launches, and Esc clears the search, then
@@ -340,7 +342,8 @@ entry-point group in your own package. `protocol: myproto` then works in the con
 ```bash
 uv sync --group dev
 uv run pytest
-uv run ruff check llmswitch tests && uv run ruff format llmswitch tests
+uv run ruff check llmswitch tests scripts && uv run ruff format llmswitch tests scripts
+uv run python scripts/screenshot.py                                  # regenerate docs/picker.png
 uv run llmswitch gateway --config config.example.yaml --port 11499   # foreground, verbose
 ```
 

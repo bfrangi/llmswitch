@@ -19,6 +19,6 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
       - run: uv sync --group dev
-      - run: uv run ruff check llmswitch tests
-      - run: uv run ruff format --check llmswitch tests
+      - run: uv run ruff check llmswitch tests scripts
+      - run: uv run ruff format --check llmswitch tests scripts
       - run: uv run pytest
