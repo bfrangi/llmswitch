@@ -12,6 +12,8 @@ import argparse
 import asyncio
 import base64
 import fcntl
+import hashlib
+import json
 import os
 import pty
 import select
@@ -40,6 +42,38 @@ DEFAULT_OUTPUT = ROOT / "docs" / "picker.png"
 XTERM_VERSION = "5.5.0"
 COLS = 88
 ROWS = 25
+UI_DIGEST_KEY = b"llmswitch-ui"
+
+VISUAL_SPEC = {
+    "cols": COLS,
+    "rows": ROWS,
+    "fontFamily": '"DejaVu Sans Mono", monospace',
+    "fontSize": 14,
+    "lineHeight": 1.15,
+    "frame": {"background": "#212121", "padding": "14px 16px", "borderRadius": "8px", "border": "1px solid #3a3a3a"},
+    "theme": {
+        "background": "#212121",
+        "foreground": "#f2f2f2",
+        "cursor": "#f2f2f2",
+        "cursorAccent": "#212121",
+        "black": "#171421",
+        "red": "#dc322f",
+        "green": "#33d17a",
+        "yellow": "#a76a36",
+        "blue": "#1962bd",
+        "magenta": "#a347ba",
+        "cyan": "#2aa1b3",
+        "white": "#d0cfcc",
+        "brightBlack": "#5e5c64",
+        "brightRed": "#f66151",
+        "brightGreen": "#43ff98",
+        "brightYellow": "#e9ad0c",
+        "brightBlue": "#2f85ee",
+        "brightMagenta": "#c061cb",
+        "brightCyan": "#33c7de",
+        "brightWhite": "#ffffff",
+    },
+}
 
 
 # ------------------------------------------------------------ mocked upstreams
@@ -409,10 +443,11 @@ try {
 """
 
 
-def _ensure_xterm() -> Path:
+def _ensure_xterm() -> tuple[Path, Path]:
     cache = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "llmswitch-screenshot"
-    pkg = cache / "node_modules" / "@xterm" / "xterm"
-    if not (pkg / "lib" / "xterm.js").exists():
+    xterm = cache / "node_modules" / "@xterm" / "xterm"
+    headless = cache / "node_modules" / "@xterm" / "headless"
+    if not (xterm / "lib" / "xterm.js").exists() or not (headless / "lib-headless" / "xterm-headless.js").exists():
         cache.mkdir(parents=True, exist_ok=True)
         subprocess.run(
             [
@@ -424,10 +459,60 @@ def _ensure_xterm() -> Path:
                 "--prefix",
                 str(cache),
                 f"@xterm/xterm@{XTERM_VERSION}",
+                f"@xterm/headless@{XTERM_VERSION}",
             ],
             check=True,
         )
-    return pkg
+    return xterm, headless
+
+
+def _compute_ui_digest(headless_dir: Path, ansi: bytes) -> str:
+    """Hash the parsed 88x25 terminal cell/attribute/cursor grid plus VISUAL_SPEC."""
+    probe = r"""
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const [entry, cols, rowsCount] = process.argv.slice(1);
+const { Terminal } = require(entry);
+const ansi = readFileSync(0);
+const term = new Terminal({ cols: Number(cols), rows: Number(rowsCount), scrollback: 0, allowProposedApi: true });
+await new Promise((resolve) => term.write(ansi, resolve));
+const buf = term.buffer.active;
+const rows = [];
+for (let y = 0; y < term.rows; y++) {
+  const line = buf.getLine(y);
+  const cells = [];
+  for (let x = 0; x < term.cols; x++) {
+    const c = line.getCell(x);
+    cells.push([
+      c.getChars() || ' ',
+      c.getFgColorMode(),
+      c.getFgColor(),
+      c.getBgColorMode(),
+      c.getBgColor(),
+      c.isBold(),
+      c.isDim(),
+      c.isUnderline(),
+      c.isInverse(),
+    ]);
+  }
+  rows.push(cells);
+}
+process.stdout.write(JSON.stringify({ cursorX: buf.cursorX, cursorY: buf.cursorY, rows }));
+"""
+    entry = str(headless_dir / "lib-headless" / "xterm-headless.js")
+    out = subprocess.run(
+        ["node", "--input-type=module", "-e", probe, "--", entry, str(COLS), str(ROWS)],
+        input=ansi,
+        capture_output=True,
+        check=True,
+    )
+    payload = json.dumps(
+        {"spec": VISUAL_SPEC, "grid": json.loads(out.stdout.decode("utf-8"))},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _find_chrome() -> str:
@@ -442,6 +527,9 @@ def _build_html(xterm_dir: Path, ansi: bytes) -> str:
     b64 = base64.b64encode(ansi).decode("ascii")
     css = (xterm_dir / "css" / "xterm.css").read_text(encoding="utf-8")
     js = (xterm_dir / "lib" / "xterm.js").read_text(encoding="utf-8").replace("</script>", "<\\/script>")
+    frame = VISUAL_SPEC["frame"]
+    theme_json = json.dumps(VISUAL_SPEC["theme"])
+    font_family = json.dumps(VISUAL_SPEC["fontFamily"])
     return f"""<!doctype html>
 <html>
 <head>
@@ -456,15 +544,15 @@ def _build_html(xterm_dir: Path, ansi: bytes) -> str:
   }}
   #frame {{
     display: inline-block;
-    background: #212121;
-    padding: 14px 16px;
-    border-radius: 8px;
-    border: 1px solid #3a3a3a;
+    background: {frame["background"]};
+    padding: {frame["padding"]};
+    border-radius: {frame["borderRadius"]};
+    border: {frame["border"]};
     box-sizing: border-box;
   }}
   .xterm .xterm-viewport {{
     overflow: hidden !important;
-    background-color: #212121 !important;
+    background-color: {frame["background"]} !important;
   }}
   .xterm-viewport::-webkit-scrollbar {{
     display: none;
@@ -480,35 +568,14 @@ def _build_html(xterm_dir: Path, ansi: bytes) -> str:
         cols: {COLS},
         rows: {ROWS},
         scrollback: 0,
-        fontFamily: '"DejaVu Sans Mono", monospace',
-        fontSize: 14,
-        lineHeight: 1.15,
+        fontFamily: {font_family},
+        fontSize: {VISUAL_SPEC["fontSize"]},
+        lineHeight: {VISUAL_SPEC["lineHeight"]},
         customGlyphs: true,
         drawBoldTextInBrightColors: true,
         cursorBlink: false,
         cursorStyle: 'block',
-        theme: {{
-          background: '#212121',
-          foreground: '#f2f2f2',
-          cursor: '#f2f2f2',
-          cursorAccent: '#212121',
-          black: '#171421',
-          red: '#dc322f',
-          green: '#33d17a',
-          yellow: '#a76a36',
-          blue: '#1962bd',
-          magenta: '#a347ba',
-          cyan: '#2aa1b3',
-          white: '#d0cfcc',
-          brightBlack: '#5e5c64',
-          brightRed: '#f66151',
-          brightGreen: '#43ff98',
-          brightYellow: '#e9ad0c',
-          brightBlue: '#2f85ee',
-          brightMagenta: '#c061cb',
-          brightCyan: '#33c7de',
-          brightWhite: '#ffffff',
-        }},
+        theme: {theme_json},
       }});
       const host = document.getElementById('term');
       term.open(host);
@@ -537,8 +604,27 @@ def _build_html(xterm_dir: Path, ansi: bytes) -> str:
 """
 
 
-def _canonical_png(raw: bytes) -> bytes:
-    """Keep only critical PNG chunks and max-compress IDAT so identical pixels yield identical bytes."""
+def _read_ui_digest(path: Path) -> str | None:
+    if not path.exists():
+        return None
+    raw = path.read_bytes()
+    sig = b"\x89PNG\r\n\x1a\n"
+    if not raw.startswith(sig):
+        return None
+    pos = len(sig)
+    prefix = UI_DIGEST_KEY + b"\x00"
+    while pos + 12 <= len(raw):
+        (length,) = struct.unpack(">I", raw[pos : pos + 4])
+        ctype = raw[pos + 4 : pos + 8]
+        data = raw[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"tEXt" and data.startswith(prefix):
+            return data[len(prefix) :].decode("ascii", "ignore")
+    return None
+
+
+def _canonical_png(raw: bytes, ui_digest: str) -> bytes:
+    """Keep only critical PNG chunks + UI digest tEXt chunk, max-compressing IDAT."""
     sig = b"\x89PNG\r\n\x1a\n"
     if not raw.startswith(sig):
         raise ValueError("not a PNG image")
@@ -560,16 +646,21 @@ def _canonical_png(raw: bytes) -> bytes:
         return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
 
     compressed = zlib.compress(zlib.decompress(bytes(idat)), level=9)
+    text_data = UI_DIGEST_KEY + b"\x00" + ui_digest.encode("ascii")
     out = bytearray(sig)
     for ctype, data in chunks:
         if ctype == b"IEND":
+            out.extend(pack_chunk(b"tEXt", text_data))
             out.extend(pack_chunk(b"IDAT", compressed))
         out.extend(pack_chunk(ctype, data))
     return bytes(out)
 
 
-def render_png(ansi: bytes, output: Path) -> None:
-    xterm_dir = _ensure_xterm()
+def render_png(ansi: bytes, output: Path, *, force: bool = False) -> bool:
+    xterm_dir, headless_dir = _ensure_xterm()
+    ui_digest = _compute_ui_digest(headless_dir, ansi)
+    if not force and _read_ui_digest(output) == ui_digest:
+        return False
     chrome = _find_chrome()
     with tempfile.TemporaryDirectory(prefix="llmswitch-cdp-") as raw_tmp:
         tmp = Path(raw_tmp)
@@ -580,16 +671,22 @@ def render_png(ansi: bytes, output: Path) -> None:
         script_path.write_text(NODE_CDP_SCRIPT)
         subprocess.run(["node", str(script_path), chrome, str(html_path), str(raw_png)], check=True)
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_bytes(_canonical_png(raw_png.read_bytes()))
+        output.write_bytes(_canonical_png(raw_png.read_bytes(), ui_digest))
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("-o", "--output", type=Path, default=DEFAULT_OUTPUT, help="destination PNG path")
+    ap.add_argument(
+        "--force", action="store_true", help="re-render even when the terminal grid and theme are unchanged"
+    )
     args: Any = ap.parse_args(argv)
     ansi = capture_pty_ansi()
-    render_png(ansi, args.output)
-    print(f"wrote {args.output} ({args.output.stat().st_size} bytes)")
+    if render_png(ansi, args.output, force=args.force):
+        print(f"wrote {args.output} ({args.output.stat().st_size} bytes)")
+    else:
+        print(f"unchanged {args.output} (UI digest matches)")
     return 0
 
 
