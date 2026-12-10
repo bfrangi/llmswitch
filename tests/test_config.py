@@ -26,6 +26,9 @@ def test_defaults() -> None:
     assert cfg.providers[0].auth.mode == "none"
     assert cfg.providers[0].models.source == "none"
     assert cfg.claude.command == "claude"
+    assert cfg.safeguards.enabled is True
+    assert cfg.safeguards.model is None
+    assert cfg.safeguards.timeout == 15.0
 
 
 def test_full_config(config) -> None:
@@ -188,3 +191,28 @@ providers:
 providers:
   a: {protocol: anthropic, base_url: http://a.test, compat: {drop_block_fields: {tool_use: 3}}}
 """)
+
+
+def test_safeguards_parsing() -> None:
+    off_bool = parse("safeguards: false\n" + MINIMAL)
+    assert off_bool.safeguards.enabled is False and off_bool.safeguards.model is None
+
+    off_str = parse('safeguards: "off"\n' + MINIMAL)
+    assert off_str.safeguards.enabled is False
+
+    shorthand = parse("safeguards: gemini-key/gemini-3.8-flash\n" + MINIMAL)
+    assert shorthand.safeguards.enabled is True
+    assert shorthand.safeguards.model == "gemini-key/gemini-3.8-flash"
+
+    full = parse("safeguards: {enabled: true, model: fast/m, timeout: 6.5}\n" + MINIMAL)
+    assert full.safeguards.enabled is True
+    assert full.safeguards.model == "fast/m"
+    assert full.safeguards.timeout == 6.5
+
+    for bad, needle in (
+        ('safeguards: "   "\n' + MINIMAL, "must not be empty"),
+        ("safeguards: {timeout: 0}\n" + MINIMAL, "must be positive"),
+        ("safeguards: {extra: 1}\n" + MINIMAL, "unknown key"),
+    ):
+        with pytest.raises(ConfigError, match=needle):
+            parse(bad)

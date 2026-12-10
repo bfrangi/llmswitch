@@ -63,11 +63,20 @@ lists all live in the configuration file; the code names none of them.
   `modelPicker` lineup to Claude Code through `--settings`.
 - **Per-provider `launch.env` with `{model}` placeholders** instead of variable names
   baked into code. The template seeds only what helps on a gateway: the token reminder
-  off (it defeats Ollama's prompt cache), own-classifier mode, and the context window.
-  It pins none of the `ANTHROPIC_DEFAULT_*_MODEL` slots: Claude Code resolves `/model`
-  rows and the auto-mode safety classifier through them, so a pin hides the local
-  model's own row, turns the Claude rows into the local model, and sends safety checks
-  to a model that cannot answer them.
+  off (it defeats Ollama's prompt cache) and the context window. It pins none of the
+  `ANTHROPIC_DEFAULT_*_MODEL` slots: Claude Code resolves `/model` rows and auxiliary
+  requests through them, so a pin hides the local model's own row and turns the Claude
+  rows into the local model.
+- **Inline Auto Mode safeguard review when an upstream has none.** Claude Code sends
+  `safeguards` (`dangerous_tool_use` with the session's `classifier_context`) on
+  `/v1/messages` and reads `safeguard_results` from `message_delta` (or the finished
+  message). Rather than hardcoding which vendors run server-side checks, the gateway
+  inspects the response: if `safeguard_results` is already present (`api.anthropic.com`),
+  it passes through unchanged; if it is missing (Gemini, OpenAI, Ollama, local proxies),
+  content blocks still stream immediately, clean workspace reads fast-path with zero
+  extra calls, and tool calls that act or cross trust boundaries are reviewed before
+  `message_delta` by a fast configured `safeguards.model` (or the turn's own model) and
+  fail closed on classifier errors.
 
 - **Update from tags, in the background, and never mid-request.** A release is a `v<version>`
   tag in the repository the package metadata names, read with `git ls-remote`, so no hosting

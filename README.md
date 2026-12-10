@@ -7,7 +7,7 @@ One local Anthropic-compatible gateway in front of every LLM server you use. Lau
 ## How it works
 
 - **Pick at launch or switch mid-session.** Typing `llmswitch` opens a searchable terminal picker (`g4c` matches `gemini-4-carbon`) and passes every routable model into Claude Code's `/model` menu. When you switch between Gemini, Ollama, and Claude in the same chat, the gateway scrubs incompatible thinking blocks and tool metadata automatically.
-- **Pass-through where possible, native translation where needed.** Upstreams that speak `/v1/messages` natively (Anthropic, Ollama 0.14+, vLLM, LM Studio) stream byte for byte with your Anthropic login kept strictly on `passthrough` providers. Google's Gemini API (`generateContent`, keeping thought signatures across tool calls) and OpenAI chat-completions servers are translated both ways.
+- **Pass-through where possible, native translation where needed.** Upstreams that speak `/v1/messages` natively (Anthropic, Ollama 0.14+, vLLM, LM Studio) stream byte for byte with your Anthropic login kept strictly on `passthrough` providers. Google's Gemini API (`generateContent`, keeping thought signatures across tool calls) and OpenAI chat-completions servers are translated both ways, and Claude Code's Auto Mode safety checks (`safeguards` / `safeguard_results`) work across every provider.
 - **Shared background daemon, SSH tunnels, and quiet updates.** One lightweight loopback daemon and optional `ssh -L` control-master tunnels stay up across sessions (`llmswitch status`, `llmswitch down`), and tagged releases install in the background without interrupting active streams.
 
 <picture>
@@ -71,7 +71,6 @@ providers:
     launch:
       env:
         CLAUDE_CODE_TOTAL_TOKENS_REMINDER: "off"
-        CLAUDE_CODE_AUTO_MODE_SERVER: "0"
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "{details.context_length}"
 ```
 

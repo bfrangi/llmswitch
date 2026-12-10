@@ -20,6 +20,7 @@ from . import __version__
 from .catalog import Catalog
 from .config import APP_NAME, ConfigError, load_config
 from .providers import Incoming, anthropic_error, build_provider
+from .safeguards import SafeguardReviewer
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
@@ -129,6 +130,7 @@ def create_app(config: Config, http: httpx.AsyncClient | None = None) -> FastAPI
         await catalog.refresh()
         app.state.providers = providers
         app.state.catalog = catalog
+        app.state.safeguards = SafeguardReviewer(config.safeguards, providers, catalog)
         app.state.started_at = time.time()
         for name, st in catalog.status().items():
             log.info("provider %s: %s", name, f"{st.count} models" if st.ok else f"unavailable ({st.error})")
@@ -156,10 +158,17 @@ def create_app(config: Config, http: httpx.AsyncClient | None = None) -> FastAPI
         if route is None:
             return anthropic_error(404, f"llmswitch: {reason}")
         provider: Provider = request.app.state.providers[route.provider]
+        reviewer: SafeguardReviewer = request.app.state.safeguards
+        review = call == "messages" and reviewer.should_review(inc)
+        if review:
+            inc = reviewer.prepare_incoming(inc)
         log.info("%s %s -> %s/%s [%s]", call, model, route.provider, route.upstream_model, route.how)
         handler = provider.messages if call == "messages" else provider.count_tokens
         try:
-            return await handler(inc, route.upstream_model)
+            resp = await handler(inc, route.upstream_model)
+            if review:
+                resp = await reviewer.wrap_response(inc, route, resp)
+            return resp
         except Exception as e:
             log.exception("provider %s failed", route.provider)
             return anthropic_error(502, f"llmswitch: provider '{route.provider}' failed: {type(e).__name__}: {e}")
@@ -179,6 +188,7 @@ def create_app(config: Config, http: httpx.AsyncClient | None = None) -> FastAPI
                 "listen": config.gateway.base_url,
                 "started_at": request.app.state.started_at,
                 "active_requests": activity.active,
+                "safeguards": {"enabled": config.safeguards.enabled, "model": config.safeguards.model},
                 "providers": provider_report(config, request.app.state.catalog),
             }
         )

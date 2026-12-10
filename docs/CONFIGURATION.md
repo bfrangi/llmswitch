@@ -81,10 +81,14 @@ providers:                                # mapping (or list with `name:` keys);
     launch:                               # applied when a model from this provider is chosen at launch
       env:
         CLAUDE_CODE_TOTAL_TOKENS_REMINDER: "off"
-        CLAUDE_CODE_AUTO_MODE_SERVER: "0"
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "{details.context_length}"
         # Supported placeholders: {model}, {upstream_model}, {provider}, {details.<key>}.
         # Any variable whose placeholder resolves to empty/null is omitted rather than set to "".
+
+safeguards:                               # true (default) | off | "<provider>/<model>", or mapping:
+  enabled: true                           # evaluate Auto Mode safeguards when an upstream omits safeguard_results
+  model: null                             # optional fast/light classifier model (e.g. gemini-key/gemini-3.5-flash-lite); null = turn's model
+  timeout: 15                             # per-check classifier timeout in seconds
 
 updates: auto                             # auto | notify | off, or {mode: auto, check_hours: 24}
 
@@ -161,7 +165,7 @@ Translates `/v1/messages` to `/chat/completions` and back, including streaming d
 - **`/model` picker integration:** `llmswitch` passes `--settings '{"modelPicker": {"options": [...], "replaceBuiltInOptions": false}}'` so non-bare models appear alongside Claude Code's built-in Opus/Sonnet/Haiku rows. If you maintain your own `modelPicker` in `~/.claude/settings.json`, set `claude.model_picker: false`. (Claude Code's built-in `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` is not a replacement: it requires an API key env var rather than subscription login and filters out model IDs without `claude`.)
 - **Context window & background tasks:** For unfamiliar model names, Claude Code defaults to a 200k window unless `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is set (populated from `{details.context_length}` in the starter config). Background tasks such as title generation already follow the active model through a gateway.
 - **Do not pin `ANTHROPIC_DEFAULT_*_MODEL` to local models:** Claude Code resolves its built-in `/model` rows and its auto-mode safety classifier through those variables. Pinning them makes Opus/Sonnet/Haiku silently route to your local model, hides the local model's own `/model` row, and sends safety checks to a model that cannot answer them.
-- **Auto mode on local models:** Auto mode's safety classifier runs on a Claude model through the gateway (requiring Anthropic access). Setting `CLAUDE_CODE_AUTO_MODE_SERVER="0"` tells Claude Code not to wait for server-side review verdicts a local server never emits. For fully offline runs with zero traffic to Anthropic, pass `--permission-mode acceptEdits`.
+- **Auto mode across all providers:** Claude Code sends `safeguards` on `/v1/messages` requests and expects `safeguard_results` back on `message_delta`. When an upstream returns `safeguard_results` itself (such as `api.anthropic.com`), `llmswitch` passes it through untouched. When an upstream omits `safeguard_results` (Gemini, OpenAI, Ollama, local proxies), `llmswitch` streams the turn's content blocks in real time and evaluates any `tool_use` blocks right before `message_delta` using `safeguards.model` (or the turn's own model when `safeguards.model` is unset, falling back to the turn's model if the pinned classifier fails and failing closed if neither can verify the action). Do not set `CLAUDE_CODE_AUTO_MODE_SERVER=0` in `launch.env`: that disables server-side review in Claude Code.
 - **Mid-session `/model` switches:** Switching models inside a running session keeps the process environment (`launch.env`) from session start; start a fresh `llmswitch` session when changing `CLAUDE_CODE_MAX_CONTEXT_TOKENS` or similar launch-time variables matters.
 
 ---

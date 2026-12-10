@@ -28,6 +28,7 @@ Read [docs/DESIGN.md](docs/DESIGN.md) for architectural rationale and upstream v
 - `llmswitch/providers/openai.py` — OpenAI chat completions translator
 - `llmswitch/providers/events.py` — shared content-block builder (`MessageStream` / `MessageBuilder`)
 - `llmswitch/providers/discovery.py` — `ollama`, `anthropic`, `openai`, and `gemini` catalog discovery
+- `llmswitch/safeguards.py` — gateway-side Auto Mode `safeguards` / `safeguard_results` evaluator for upstreams without native server-side review
 - `llmswitch/gateway.py` — FastAPI app, `TrackActivity` middleware, `/v1/messages`, `/healthz`, `/llmswitch/*`
 - `llmswitch/daemon.py` & `llmswitch/tunnels.py` — background uvicorn daemon and SSH control-master tunnels
 - `llmswitch/picker.py` — pure `Picker` state machine + stdlib `curses` TUI + plain numbered fallback

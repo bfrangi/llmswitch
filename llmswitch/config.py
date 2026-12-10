@@ -203,6 +203,15 @@ class ClaudeSettings:
 
 
 @dataclass
+class SafeguardSettings:
+    """Gateway-side auto-mode safety review for upstreams that omit ``safeguard_results``."""
+
+    enabled: bool = True
+    model: str | None = None  # optional fast classifier model (<provider>/<model>); None = request's model
+    timeout: float = 15.0
+
+
+@dataclass
 class UpdateSettings:
     """How llmswitch keeps itself current from the project's tagged releases."""
 
@@ -218,6 +227,7 @@ class Config:
     providers: list[ProviderSpec]
     claude: ClaudeSettings
     updates: UpdateSettings = field(default_factory=UpdateSettings)
+    safeguards: SafeguardSettings = field(default_factory=SafeguardSettings)
 
     def provider(self, name: str) -> ProviderSpec | None:
         return next((p for p in self.providers if p.name == name), None)
@@ -540,9 +550,36 @@ def _parse_updates(raw: Any) -> UpdateSettings:
     return UpdateSettings(mode=mode, check_hours=hours)
 
 
+def _parse_safeguards(raw: Any) -> SafeguardSettings:
+    d = SafeguardSettings()
+    if raw is None:
+        return d
+    if isinstance(raw, bool):
+        return SafeguardSettings(enabled=raw)
+    if isinstance(raw, str):
+        s = raw.strip()
+        if not s:
+            raise ConfigError("safeguards: model string must not be empty")
+        if s.lower() == "off":
+            return SafeguardSettings(enabled=False)
+        if s.lower() in ("on", "auto"):
+            return d
+        return SafeguardSettings(enabled=True, model=s)
+    m = _mapping(raw, "safeguards")
+    _only_keys(m, ("enabled", "model", "timeout"), "safeguards")
+    enabled = _bool(m.get("enabled"), "safeguards.enabled", d.enabled)
+    model = _str(m.get("model"), "safeguards.model")
+    if model is not None and not model.strip():
+        raise ConfigError("safeguards.model: must not be empty")
+    timeout = _float(m.get("timeout"), "safeguards.timeout", d.timeout)
+    if timeout <= 0:
+        raise ConfigError("safeguards.timeout: must be positive")
+    return SafeguardSettings(enabled=enabled, model=model.strip() if model else None, timeout=timeout)
+
+
 def parse_config(raw: Any, path: Path) -> Config:
     top = _mapping(raw, "config")
-    _only_keys(top, ("gateway", "tunnels", "providers", "claude", "updates"), str(path))
+    _only_keys(top, ("gateway", "tunnels", "providers", "claude", "updates", "safeguards"), str(path))
     top = interpolate(top)
     cfg = Config(
         path=path,
@@ -551,6 +588,7 @@ def parse_config(raw: Any, path: Path) -> Config:
         providers=_parse_providers(top.get("providers")),
         claude=_parse_claude(top.get("claude")),
         updates=_parse_updates(top.get("updates")),
+        safeguards=_parse_safeguards(top.get("safeguards")),
     )
     for p in cfg.providers:
         if p.tunnel and p.tunnel not in cfg.tunnels:

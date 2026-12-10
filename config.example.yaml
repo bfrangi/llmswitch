@@ -37,7 +37,6 @@ providers:
     launch:                             # applied when a model from this provider is chosen
       env:
         CLAUDE_CODE_TOTAL_TOKENS_REMINDER: "off"  # that reminder breaks Ollama's KV cache on every turn
-        CLAUDE_CODE_AUTO_MODE_SERVER: "0"         # a local server cannot review actions; use Claude Code's own classifier
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "{details.context_length}"  # the model's window, so compaction is timed right
         # Leave the ANTHROPIC_DEFAULT_*_MODEL slots alone. Through a gateway, background tasks already follow
         # the main model; auto mode's classifier must resolve to a Claude model; and /model's built-in rows
@@ -51,7 +50,6 @@ providers:
 #    launch:
 #      env:
 #        CLAUDE_CODE_TOTAL_TOKENS_REMINDER: "off"
-#        CLAUDE_CODE_AUTO_MODE_SERVER: "0"
 #        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "{details.context_length}"
 
 #  google:                             # Google models on a subscription (via antigravity-claude-proxy)
@@ -81,6 +79,10 @@ providers:
 #    launch:
 #      env:
 #        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "{details.context_length}"
+
+# Auto mode tool-use safety review for non-Claude upstreams (Anthropic runs its own server-side check).
+# Defaults to true using the active turn's model; pin a fast/light model (<provider>/<model>) if you have one.
+# safeguards: gemini-key/gemini-3.5-flash-lite
 
 updates: auto                           # auto: install new releases in the background; notify: only say so; off
 
