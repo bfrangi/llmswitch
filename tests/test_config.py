@@ -177,6 +177,7 @@ def test_conversation_compat_options(config) -> None:
     assert c.drop_block_fields == {"tool_use": ["thoughtSignature"]}
     assert c.drop_unsigned_thinking is True
     assert c.system_as_message is True
+    assert c.drop_empty_enum_values is True
     assert not config.provider("anthropic").compat.drop_unsigned_thinking
 
 
@@ -185,6 +186,11 @@ def test_conversation_compat_options_are_type_checked() -> None:
         parse("""
 providers:
   a: {protocol: anthropic, base_url: http://a.test, compat: {drop_unsigned_thinking: "yes"}}
+""")
+    with pytest.raises(ConfigError, match="drop_empty_enum_values"):
+        parse("""
+providers:
+  a: {protocol: anthropic, base_url: http://a.test, compat: {drop_empty_enum_values: 1}}
 """)
     with pytest.raises(ConfigError, match=r"drop_block_fields\.tool_use"):
         parse("""

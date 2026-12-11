@@ -5,6 +5,7 @@ import json
 import pytest
 from fastapi import Request, Response
 
+from llmswitch.providers.base import without_empty_enum_values
 from tests.conftest import ANTHROPIC_SSE
 
 pytestmark = pytest.mark.anyio
@@ -75,6 +76,59 @@ async def test_compat_surgery_and_configured_headers(client, recorder) -> None:
     assert up["json"]["tools"] == [{"name": "t", "input_schema": {}}]
     assert "anthropic-beta" not in up["headers"]
     assert up["headers"]["x-extra"] == "1"
+
+
+LINKS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "links": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "platform": {"type": "string", "enum": ["", "web", "video"]},
+                    "kind": {"type": "string", "enum": [""]},
+                    "enum": {"type": "string", "enum": ["a", "b"]},
+                },
+            },
+        },
+    },
+}
+
+
+async def test_compat_drops_empty_enum_values_from_tool_schemas(client, recorder) -> None:
+    tools = [{"name": "add_links", "input_schema": LINKS_SCHEMA}, {"type": "web_search_20250305", "name": "web_search"}]
+    body = {"model": "strict/m", "max_tokens": 1, "messages": [], "tools": tools}
+    r = await client.post("/v1/messages", json=body, headers=CLIENT_HEADERS)
+    assert r.status_code == 200
+    sent = recorder.last["json"]["tools"]
+    assert sent[0]["input_schema"]["properties"]["links"]["items"]["properties"] == {
+        "platform": {"type": "string", "enum": ["web", "video"]},
+        "kind": {"type": "string"},
+        "enum": {"type": "string", "enum": ["a", "b"]},
+    }
+    assert sent[1] == tools[1]
+
+
+async def test_empty_enum_values_pass_through_without_the_compat_option(client, recorder) -> None:
+    raw = json.dumps(
+        {
+            "model": "claude-opus-5-5",
+            "messages": [],
+            "tools": [{"name": "add_links", "input_schema": LINKS_SCHEMA}],
+        }
+    ).encode()
+    r = await client.post("/v1/messages", content=raw, headers=CLIENT_HEADERS)
+    assert r.status_code == 200
+    assert recorder.last["raw"] == raw
+
+
+def test_without_empty_enum_values_keeps_clean_schemas_identical() -> None:
+    clean = {"type": "object", "properties": {"p": {"enum": ["a"]}, "q": {"anyOf": [{"enum": [0, False]}]}}}
+    assert without_empty_enum_values(clean) is clean
+    dirty = {"anyOf": [{"enum": ["", None]}, {"type": "string"}]}
+    assert without_empty_enum_values(dirty) == {"anyOf": [{"enum": [None]}, {"type": "string"}]}
+    assert dirty == {"anyOf": [{"enum": ["", None]}, {"type": "string"}]}, "the client's schema is not mutated"
 
 
 async def test_openai_key_is_injected_and_translated(client, recorder) -> None:

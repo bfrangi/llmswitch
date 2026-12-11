@@ -108,6 +108,44 @@ def scrub_history(
     return out if changed else None
 
 
+def without_empty_enum_values(node: Any) -> Any:
+    """A JSON Schema with empty strings taken out of every ``enum`` list, ``node`` itself if none.
+
+    An ``enum`` that held nothing else goes altogether, leaving the property unconstrained.
+    """
+    if isinstance(node, list):
+        items = [without_empty_enum_values(v) for v in node]
+        return items if any(a is not b for a, b in zip(items, node, strict=False)) else node
+    if not isinstance(node, dict):
+        return node
+    out: dict[str, Any] = {}
+    changed = False
+    for key, value in node.items():
+        if key == "enum" and isinstance(value, list) and "" in value:
+            changed = True
+            if kept := [v for v in value if v != ""]:
+                out[key] = kept
+            continue
+        new = without_empty_enum_values(value)
+        changed |= new is not value
+        out[key] = new
+    return out if changed else node
+
+
+def scrub_tool_schemas(tools: list[Any]) -> list[Any] | None:
+    """The tools with empty ``enum`` values dropped from their input schemas, or None if none had any."""
+    out: list[Any] = []
+    changed = False
+    for tool in tools:
+        schema = tool.get("input_schema") if isinstance(tool, dict) else None
+        cleaned = without_empty_enum_values(schema)
+        if cleaned is not schema:
+            tool = {**tool, "input_schema": cleaned}
+            changed = True
+        out.append(tool)
+    return out if changed else None
+
+
 @dataclass
 class Incoming:
     """A client request as received, before any provider touches it."""
@@ -262,8 +300,9 @@ class Provider(ABC):
 
         Cleans the conversation of what other models left in it (see ``scrub_history``) and,
         with ``compat.system_as_message``, moves the system prompt into the conversation as a
-        leading ``system``-role message (Claude Code sends such messages itself). Returns
-        ``body`` itself when nothing changes.
+        leading ``system``-role message (Claude Code sends such messages itself); with
+        ``compat.drop_empty_enum_values``, takes empty strings out of tool schema ``enum``
+        lists. Returns ``body`` itself when nothing changes.
         """
         c = self.spec.compat
         out = body
@@ -281,6 +320,10 @@ class Provider(ABC):
             rest = {k: v for k, v in out.items() if k != "system"}
             history = rest.get("messages") if isinstance(rest.get("messages"), list) else []
             out = {**rest, "messages": [{"role": "system", "content": out["system"]}, *history]}
+        if c.drop_empty_enum_values and isinstance(out.get("tools"), list):
+            tools = scrub_tool_schemas(out["tools"])
+            if tools is not None:
+                out = {**out, "tools": tools}
         return out
 
     def apply_compat(self, body: dict[str, Any]) -> dict[str, Any]:

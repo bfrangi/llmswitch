@@ -59,6 +59,7 @@ providers:
 #    match: ["gemini-*"]               # bare gemini-* names route here without a prefix
 #    compat:
 #      system_as_message: true         # Google answers a 429 "quota exhausted" to Claude Code's system prompt
+#      drop_empty_enum_values: true    # Google rejects tool schemas with "" in an enum
 #    launch:
 #      env:
 #        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1048576"   # 1M context window for Gemini models

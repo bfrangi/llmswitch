@@ -202,6 +202,7 @@ providers:
       drop_block_fields: {tool_use: [thoughtSignature]}
       drop_unsigned_thinking: true
       system_as_message: true
+      drop_empty_enum_values: true
   openai:
     protocol: openai
     base_url: http://openai.test/v1

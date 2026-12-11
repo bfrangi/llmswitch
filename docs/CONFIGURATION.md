@@ -49,6 +49,7 @@ providers:                                # mapping (or list with `name:` keys);
     #   rename_fields: {max_tokens: max_completion_tokens}
     #   set_fields: {reasoning_effort: high}
     #   system_as_message: true           # move top-level `system` into a leading `system`-role message
+    #   drop_empty_enum_values: true      # take "" out of tool input_schema `enum` lists
 
   google:                                 # Google subscription via antigravity-claude-proxy
     protocol: anthropic
@@ -57,6 +58,7 @@ providers:                                # mapping (or list with `name:` keys);
     match: ["gemini-*"]
     compat:
       system_as_message: true             # avoids false 429 RESOURCE_EXHAUSTED on Claude Code's system prompt
+      drop_empty_enum_values: true        # Google rejects "" in tool schema enums
     launch:
       env:
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1048576"
@@ -143,6 +145,7 @@ Both routes below can coexist in the same `config.yaml`:
 1. **Google subscription via [antigravity-claude-proxy](https://github.com/badrisnarayanan/antigravity-claude-proxy)** (`http://127.0.0.1:8080`):
    - Set `protocol: anthropic`, `base_url: http://127.0.0.1:8080`, `models: anthropic`, and optionally `match: ["gemini-*"]`.
    - **Enable `compat.system_as_message: true`.** Google's Cloud Code backend rejects requests whose `systemInstruction` matches segments of Claude Code's system prompt with a misleading `429 RESOURCE_EXHAUSTED` (`You have exhausted your capacity on gemini-...`) even when quota is full. Moving `system` into a leading `system`-role message bypasses that check while preserving the instructions.
+   - **Enable `compat.drop_empty_enum_values: true`.** The proxy converts tool schemas into Gemini's OpenAPI subset, which rejects an empty string in an `enum` (`400 ... parameters.properties[...].enum[0]: cannot be empty`). Some MCP servers use `""` as a "none" choice; this option removes it, and removes an `enum` that held nothing else. Requests whose tool schemas have no empty values are unaffected.
    - **Switching back to Claude mid-session:** `antigravity-claude-proxy` attaches `thoughtSignature` onto `tool_use` blocks and emits unsigned `thinking` blocks, both of which Anthropic's API rejects with `400 ... Extra inputs are not permitted`. Keep `drop_block_fields: {tool_use: [thoughtSignature]}` and `drop_unsigned_thinking: true` on your `anthropic` provider (pre-configured in `config.example.yaml`) so `/model` switches back to Claude cleanly.
 
 2. **Gemini API key (`protocol: gemini`)**:
@@ -207,6 +210,7 @@ By default (`updates: auto`), the launcher spawns a detached background check at
 | Local model answers are cut short or forgetful | Raise `OLLAMA_CONTEXT_LENGTH` on the Ollama server (for example `OLLAMA_CONTEXT_LENGTH=65536 ollama serve`) and verify with `curl http://host:11434/api/ps` |
 | `400 ... Extra inputs are not permitted` from a non-Anthropic server | Strip the unsupported field via `compat.drop_fields` or `compat.drop_tool_fields` |
 | `400 messages.N.content.M.tool_use.thoughtSignature: Extra inputs are not permitted` after switching from Gemini to Claude | Add `compat: {drop_block_fields: {tool_use: [thoughtSignature]}, drop_unsigned_thinking: true}` to your `anthropic` provider |
+| `400 ... function_declarations[N].parameters.properties[...].enum[0]: cannot be empty` on a Google model | Add `compat: {drop_empty_enum_values: true}` on the `antigravity-claude-proxy` provider (see [Google models](#google-models)) |
 | `RESOURCE_EXHAUSTED: You have exhausted your capacity on gemini-...` while proxy dashboard shows quota | Add `compat: {system_as_message: true}` on the `antigravity-claude-proxy` provider (see [Google models](#google-models)) |
 | Request hangs and times out | Run `llmswitch logs -n 50` to inspect which upstream received the request and why it stalled |
 | `... is temporarily unavailable, so auto mode cannot determine the safety of ...` | Auto-mode classifier was routed to a busy local model; remove `ANTHROPIC_DEFAULT_*_MODEL` pins from `launch.env` |

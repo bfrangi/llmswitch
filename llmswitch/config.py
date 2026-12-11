@@ -147,9 +147,9 @@ class AuthSpec:
 class CompatSpec:
     """Per-provider request surgery for upstreams that reject fields they don't know.
 
-    ``drop_block_fields``, ``drop_unsigned_thinking`` and ``system_as_message`` act on the
-    conversation as the client sent it (Anthropic shape), before any translation; the
-    other options act on the body that goes upstream.
+    ``drop_block_fields``, ``drop_unsigned_thinking``, ``system_as_message`` and
+    ``drop_empty_enum_values`` act on the request as the client sent it (Anthropic shape),
+    before any translation; the other options act on the body that goes upstream.
     """
 
     drop_fields: list[str] = field(default_factory=list)
@@ -160,6 +160,7 @@ class CompatSpec:
     drop_block_fields: dict[str, list[str]] = field(default_factory=dict)  # content block type -> fields
     drop_unsigned_thinking: bool = False
     system_as_message: bool = False  # send the system prompt as a leading system-role message
+    drop_empty_enum_values: bool = False  # take "" out of tool schema enums (Gemini rejects them)
 
     def is_noop(self) -> bool:
         """True when the upstream body needs no surgery (the conversation options are checked apart)."""
@@ -426,6 +427,7 @@ def _parse_compat(raw: Any, where: str) -> CompatSpec:
             "drop_block_fields",
             "drop_unsigned_thinking",
             "system_as_message",
+            "drop_empty_enum_values",
         ),
         where,
     )
@@ -441,6 +443,7 @@ def _parse_compat(raw: Any, where: str) -> CompatSpec:
         },
         drop_unsigned_thinking=_bool(m.get("drop_unsigned_thinking"), f"{where}.drop_unsigned_thinking"),
         system_as_message=_bool(m.get("system_as_message"), f"{where}.system_as_message"),
+        drop_empty_enum_values=_bool(m.get("drop_empty_enum_values"), f"{where}.drop_empty_enum_values"),
     )
 
 
